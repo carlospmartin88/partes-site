@@ -149,7 +149,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 <script>
 'use strict';
 const SB_URL = 'https://yzqtcglsneuijxnoiwwk.supabase.co', SB_KEY = 'sb_publishable_DDUBL71zHrktZSqxHZ_b8Q_woDDpPDG';
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const PREF_USU = 'obra.', DOMINIO_USU = '@site.biz';
 const AB = window.AndroidBridge || null;
 const ROLES = ['Operario', 'Encargado', 'Técnico', 'Administración'];
@@ -322,6 +322,8 @@ function puedeValidar(p) {
   if (p.tipo === 'horas') return rol() === 'Técnico' && (o.tecnicos || []).includes(S.yo.id);
   return llevaObra(p.obra_id);
 }
+// Rechazar: quien puede validar, y Administración en los partes de horas
+const puedeRechazar = p => puedeValidar(p) || (p.tipo === 'horas' && rol() === 'Administración');
 function puedeResubir(p) {
   if (!(p.estado === 'rechazado' || p.sin_firma)) return false;
   return p.autor === S.yo.id || llevaObra(p.obra_id);
@@ -758,6 +760,7 @@ function filaParte(p) {
     <div class="d"><div class="t">${p.tipo === 'horas' ? 'Horas' : 'Trabajo'} · ${esc(fechaES(p.fecha))}</div>
     <div class="s">${esc(obraTxt(o))} · ${esc(usuTxt(p.autor))}</div>
     <div>${chipEstado(p)}${p.partida ? ` <span class="peq">Partida: <b>${esc(p.partida)}</b></span>` : ''}</div>
+    ${p.validado_por && p.estado !== 'pendiente' ? `<div class="peq">${p.estado === 'rechazado' ? 'Rechazado' : 'Validado'} por <b>${esc(usuTxt(p.validado_por))}</b></div>` : ''}
     ${(p.estado === 'rechazado' || p.sin_firma) && p.nota ? `<div class="nota">⚠️ ${esc(p.nota)}</div>` : (p.nota && p.version > 1 ? `<div class="peq">Corregido · nota anterior: ${esc(p.nota)}</div>` : '')}
     </div></div>`;
 }
@@ -828,14 +831,15 @@ async function abrirParte(p0, lista) {
   const o = obraDe(p.obra_id);
   const acciones = [];
   if (p.estado !== 'validado' && puedeValidar(p)) acciones.push(`<button class="btn ok" id="aVal">✔ Validar${p.tipo === 'horas' ? ' y poner partida' : ''}</button>`);
-  if (p.estado !== 'rechazado' && puedeValidar(p)) acciones.push('<button class="btn mal" id="aRech">✖ Rechazar</button>');
+  if (p.estado !== 'rechazado' && puedeRechazar(p)) acciones.push('<button class="btn mal" id="aRech">✖ Rechazar</button>');
   if (p.tipo === 'trabajo' && !p.sin_firma && tecnicoDe(p.obra_id)) acciones.push('<button class="btn nar" id="aFirma">✍️ Marcar no firmado</button>');
   if (puedeResubir(p)) acciones.push('<button class="btn" id="aResub">🔁 Volver a subir</button>');
   if (tecnicoDe(p.obra_id)) acciones.push('<button class="btn mal" id="aBorrar">🗑️ Borrar parte</button>');
   const html = `<div>${chipEstado(p)}</div>
     <div style="margin:8px 0"><b>${esc(obraTxt(o))}</b><br>${p.tipo === 'horas' ? 'Parte de horas' : 'Parte de trabajo'} del <b>${esc(fechaES(p.fecha))}</b><br>
     <span class="peq">Subido por ${esc(usuTxt(p.autor))} · ${esc(horaES(p.created_at))}${p.version > 1 ? ' · versión ' + p.version : ''}</span></div>
-    ${p.partida ? `<div class="info">Partida: <b>${esc(p.partida)}</b></div>` : ''}
+    ${p.validado_por && p.estado !== 'pendiente' ? `<div class="${p.estado === 'rechazado' ? 'error' : 'info'}">${p.estado === 'rechazado' ? 'Rechazado' : 'Validado'} por <b>${esc(usuTxt(p.validado_por))}</b> · ${esc(horaES(p.validado_at))}${p.partida ? `<br>Partida: <b>${esc(p.partida)}</b>` : ''}</div>`
+      : (p.partida ? `<div class="info">Partida: <b>${esc(p.partida)}</b></div>` : '')}
     ${p.nota ? `<div class="${(p.estado === 'rechazado' || p.sin_firma) ? 'error' : 'info'}">${(p.estado === 'rechazado' || p.sin_firma) ? '⚠️ ' : 'Nota anterior (ya corregido): '}${esc(p.nota)}</div>` : ''}
     ${p.comentario ? `<div class="peq">Comentario: ${esc(p.comentario)}</div>` : ''}
     ${p.fotos_borradas ? '<div class="info">Las fotos se descargaron y se borraron del servidor. El registro se conserva.</div>'
