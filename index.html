@@ -149,7 +149,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 <script>
 'use strict';
 const SB_URL = 'https://yzqtcglsneuijxnoiwwk.supabase.co', SB_KEY = 'sb_publishable_DDUBL71zHrktZSqxHZ_b8Q_woDDpPDG';
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const PREF_USU = 'obra.', DOMINIO_USU = '@site.biz';
 const AB = window.AndroidBridge || null;
 const ROLES = ['Operario', 'Encargado', 'Técnico', 'Administración'];
@@ -834,6 +834,7 @@ async function abrirParte(p0, lista) {
   if (p.estado !== 'rechazado' && puedeRechazar(p)) acciones.push('<button class="btn mal" id="aRech">✖ Rechazar</button>');
   if (p.tipo === 'trabajo' && !p.sin_firma && tecnicoDe(p.obra_id)) acciones.push('<button class="btn nar" id="aFirma">✍️ Marcar no firmado</button>');
   if (puedeResubir(p)) acciones.push('<button class="btn" id="aResub">🔁 Volver a subir</button>');
+  if (tecnicoDe(p.obra_id)) acciones.push('<button class="btn sec" id="aFecha">📅 Cambiar fecha</button>');
   if (tecnicoDe(p.obra_id)) acciones.push('<button class="btn mal" id="aBorrar">🗑️ Borrar parte</button>');
   const html = `<div>${chipEstado(p)}</div>
     <div style="margin:8px 0"><b>${esc(obraTxt(o))}</b><br>${p.tipo === 'horas' ? 'Parte de horas' : 'Parte de trabajo'} del <b>${esc(fechaES(p.fecha))}</b><br>
@@ -903,6 +904,22 @@ async function abrirParte(p0, lista) {
     try { await rpc('partes_sin_firma', {p_id: p.id, p_nota: r.vals[0]}); toast('Marcado como no firmado'); tras(); } catch (e) { toast(errTxt(e)); }
   };
   if (b('aResub')) b('aResub').onclick = () => empezarResubir(p);
+  if (b('aFecha')) b('aFecha').onclick = async () => {
+    const r = await ask({titulo: 'Cambiar la fecha del parte', html: `<div class="peq">Ahora: <b>${esc(fechaES(p.fecha))}</b>. Al que lo subió le llega un aviso con el cambio.</div>`,
+      campos: [{label: 'Fecha correcta', tipo: 'date', valor: p.fecha}], botones: [{txt: 'Cancelar', val: false, cls: 'sec'}, {txt: 'Cambiar', val: true}]});
+    if (!r) return abrirParte(p, navParte);
+    const f = r.vals[0];
+    if (!f || f > hoyISO()) { toast('La fecha no puede ser futura'); return abrirParte(p, navParte); }
+    if (f === p.fecha) return abrirParte(p, navParte);
+    try {
+      const {data} = await sb.from('partes').select('id').eq('obra_id', p.obra_id).eq('fecha', f).eq('tipo', p.tipo);
+      if (data && data.length && !await confirmar('Ya hay parte ese día', `Ya hay ${data.length} parte(s) de ${p.tipo} de esta obra el ${fechaES(f)}. ¿Cambiar igualmente?`, 'Cambiar')) return abrirParte(p, navParte);
+      await rpc('partes_cambiar_fecha', {p_id: p.id, p_fecha: f});
+      toast('Fecha cambiada a ' + fechaES(f));
+      if (navParte) { const q = navParte.find(x => x.id === p.id); if (q) q.fecha = f; }
+      pintar(); abrirParte(p, navParte);
+    } catch (e) { avisar('No se ha cambiado', esc(errTxt(e))); }
+  };
   if (b('aBorrar')) b('aBorrar').onclick = async () => {
     const ok = await confirmar('Borrar parte', `Se borra el ${p.tipo === 'horas' ? 'parte de horas' : 'parte de trabajo'} del <b>${esc(fechaES(p.fecha))}</b> de ${esc(obraTxt(o))}, con sus fotos y su historial. No se puede deshacer.`, 'Borrar', 'mal');
     if (!ok) return abrirParte(p);
