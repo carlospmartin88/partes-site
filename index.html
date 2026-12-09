@@ -104,6 +104,23 @@ textarea{min-height:64px}
 #modal{position:fixed;inset:0;background:rgba(10,20,30,.55);z-index:50;display:flex;align-items:flex-end;justify-content:center}
 #modal .caja{background:#fff;width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:14px 14px 0 0;padding:14px}
 @media (min-width:700px){#modal{align-items:center}#modal .caja{border-radius:14px}}
+.p-fotos .foto-box canvas{max-width:100%}
+.solo-pc{display:none}@media (min-width:900px){.solo-pc{display:block}}
+@media (min-width:900px){
+#modal .caja.grande{max-width:none;width:97vw;height:95vh;max-height:95vh;display:flex;flex-direction:column;overflow:hidden;padding:12px 16px}
+.caja.grande .p-grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 360px;grid-template-rows:auto minmax(0,1fr);grid-template-areas:"fotos info" "fotos acc";gap:8px 18px;margin-top:8px}
+.caja.grande .p-fotos{grid-area:fotos;overflow:auto;min-height:0;background:#eef1f5;border-radius:10px;padding:8px}
+.caja.grande .p-info{grid-area:info;font-size:15px}
+.caja.grande .p-acc{grid-area:acc;overflow:auto;min-height:0}
+.caja.grande .p-acc .fila .btn{flex:1 1 100%}
+.caja.grande .p-fotos .foto-box canvas{width:auto;max-width:100%;max-height:calc(95vh - 110px);margin:0 auto;background:#fff}
+.caja.grande .p-fotos.ancho .foto-box canvas{width:100%;max-height:none}
+}
+#visor{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:70;overflow:hidden;touch-action:none;cursor:grab}
+#visor canvas{position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;user-select:none}
+#visor .vbar{position:absolute;top:10px;right:10px;display:flex;gap:6px;z-index:2}
+#visor .vbar button{border:0;border-radius:50%;width:46px;height:46px;background:rgba(255,255,255,.18);color:#fff;font-size:22px;cursor:pointer}
+#visor .vtip{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);color:#ddd;background:rgba(0,0,0,.55);padding:4px 10px;border-radius:12px;font-size:12px;z-index:2;text-align:center}
 #toast{position:fixed;left:50%;transform:translateX(-50%);bottom:80px;background:#222;color:#fff;padding:10px 16px;border-radius:20px;z-index:60;max-width:90%;text-align:center}
 .cola{background:var(--penf);border:1px solid #f0d58a;border-radius:8px;padding:10px;margin-bottom:10px}
 .hist{font-size:13px;border-left:3px solid var(--borde);padding-left:8px;margin:4px 0}
@@ -149,7 +166,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 <script>
 'use strict';
 const SB_URL = 'https://yzqtcglsneuijxnoiwwk.supabase.co', SB_KEY = 'sb_publishable_DDUBL71zHrktZSqxHZ_b8Q_woDDpPDG';
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const PREF_USU = 'obra.', DOMINIO_USU = '@site.biz';
 const AB = window.AndroidBridge || null;
 const ROLES = ['Operario', 'Encargado', 'Técnico', 'Administración'];
@@ -182,7 +199,7 @@ const store = {
 // Diálogo propio (alert/confirm/prompt no son fiables en WebView)
 function ask({titulo, html = '', campos = [], botones = [{txt: 'Aceptar', val: true}], cerrar = true}) {
   return new Promise(res => {
-    const caja = $('#modalCaja');
+    const caja = $('#modalCaja'); caja.classList.remove('grande');
     caja.innerHTML = (titulo ? `<h2 style="margin:0 0 8px;font-size:17px">${esc(titulo)}</h2>` : '') + html +
       campos.map((c, i) => `<label>${esc(c.label)}</label>` + (c.tipo === 'textarea'
         ? `<textarea id="ask${i}" placeholder="${esc(c.ph || '')}">${esc(c.valor || '')}</textarea>`
@@ -912,7 +929,36 @@ async function blobGirado(blob, grados) {
   return await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.9));
 }
 let navParte = null;
+// Visor a pantalla completa: rueda o botones para zoom, arrastrar para mover, dos dedos en el móvil
+function abrirVisor(img, grados) {
+  if (!img || !img.naturalWidth) return;
+  const v = document.createElement('div'); v.id = 'visor';
+  v.innerHTML = '<div class="vbar"><button data-z="-1" title="Alejar">−</button><button data-z="0" title="Ajustar a la pantalla">⤢</button><button data-z="1" title="Acercar">+</button><button data-z="x" title="Cerrar (Esc)">✕</button></div><div class="vtip">Rueda del ratón o + / − para hacer zoom · arrastra para moverte · doble clic para acercar · Esc para cerrar</div>';
+  const cv = document.createElement('canvas'); pintarFoto(cv, img, grados); v.appendChild(cv); document.body.appendChild(v);
+  let k = 1, x = 0, y = 0;
+  const pon = () => { cv.style.transform = `translate(${x}px,${y}px) scale(${k})`; };
+  const ajustar = () => { k = Math.min(v.clientWidth / cv.width, v.clientHeight / cv.height) * 0.98; x = (v.clientWidth - cv.width * k) / 2; y = (v.clientHeight - cv.height * k) / 2; pon(); };
+  const zoom = (f, cx = v.clientWidth / 2, cy = v.clientHeight / 2) => { const k2 = Math.max(0.05, Math.min(8, k * f)); x = cx - (cx - x) * k2 / k; y = cy - (cy - y) * k2 / k; k = k2; pon(); };
+  const cerrar = () => { v.remove(); document.removeEventListener('keydown', tecla, true); window.removeEventListener('resize', ajustar); };
+  const tecla = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); cerrar(); } else if (e.key === '+' || e.key === '=') zoom(1.25); else if (e.key === '-') zoom(0.8); else if (e.key === '0') ajustar(); };
+  document.addEventListener('keydown', tecla, true); window.addEventListener('resize', ajustar);
+  v.querySelectorAll('[data-z]').forEach(b => b.onclick = e => { e.stopPropagation(); const z = b.dataset.z; if (z === 'x') cerrar(); else if (z === '0') ajustar(); else zoom(z === '1' ? 1.4 : 1 / 1.4); });
+  v.addEventListener('wheel', e => { e.preventDefault(); zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX, e.clientY); }, {passive: false});
+  v.addEventListener('dblclick', e => { if (e.target === cv || e.target === v) zoom(2, e.clientX, e.clientY); });
+  const pts = new Map(); let d0 = 0, movido = false;
+  v.addEventListener('pointerdown', e => { if (e.target.closest('.vbar')) return; v.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); movido = false; if (pts.size === 2) { const [a, b] = [...pts.values()]; d0 = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+  v.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return; const ant = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 1) { x += e.clientX - ant[0]; y += e.clientY - ant[1]; if (Math.abs(e.clientX - ant[0]) + Math.abs(e.clientY - ant[1]) > 2) movido = true; pon(); }
+    else if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (d0) zoom(d / d0, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); d0 = d; movido = true; }
+  });
+  const fin = e => { pts.delete(e.pointerId); if (pts.size < 2) d0 = 0; };
+  v.addEventListener('pointerup', fin); v.addEventListener('pointercancel', fin);
+  ajustar();
+}
 document.addEventListener('keydown', e => {
+  if (document.getElementById('visor')) return;
+  if (e.key === 'Escape' && !$('#modal').hidden && $('#modalCaja').classList.contains('grande')) { $('#modal').hidden = true; return; }
   if ($('#modal').hidden || !navParte || document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
   if (e.key === 'ArrowRight') { const b = document.getElementById('navSig'); if (b && !b.disabled) b.click(); }
   if (e.key === 'ArrowLeft') { const b = document.getElementById('navAnt'); if (b && !b.disabled) b.click(); }
@@ -970,21 +1016,23 @@ async function abrirParte(p0, lista) {
   if (puedeResubir(p)) acciones.push('<button class="btn" id="aResub">🔁 Volver a subir</button>');
   if (tecnicoDe(p.obra_id)) acciones.push('<button class="btn sec" id="aFecha">📅 Cambiar fecha</button>');
   if (tecnicoDe(p.obra_id)) acciones.push('<button class="btn mal" id="aBorrar">🗑️ Borrar parte</button>');
-  const html = `<div>${chipEstado(p)}</div>
+  const html = `<div class="p-grid"><div class="p-info"><div>${chipEstado(p)}</div>
     <div style="margin:8px 0"><b>${esc(obraTxt(o))}</b><br>${p.tipo === 'horas' ? 'Parte de horas' : 'Parte de trabajo'} del <b>${esc(fechaES(p.fecha))}</b><br>
     <span class="peq">Subido por ${esc(usuTxt(p.autor))} · ${esc(horaES(p.created_at))}${p.version > 1 ? ' · versión ' + p.version : ''}</span></div>
     ${p.validado_por && p.estado !== 'pendiente' ? `<div class="${p.estado === 'rechazado' ? 'error' : 'info'}">${p.estado === 'rechazado' ? 'Rechazado' : 'Validado'} por <b>${esc(usuTxt(p.validado_por))}</b> · ${esc(horaES(p.validado_at))}${p.partida ? `<br>Partida: <b>${esc(p.partida)}</b>` : ''}</div>`
       : (p.partida ? `<div class="info">Partida: <b>${esc(p.partida)}</b></div>` : '')}
     ${p.nota ? `<div class="${(p.estado === 'rechazado' || p.sin_firma) ? 'error' : 'info'}">${(p.estado === 'rechazado' || p.sin_firma) ? '⚠️ ' : 'Nota anterior (ya corregido): '}${esc(p.nota)}</div>` : ''}
-    ${p.comentario ? `<div class="peq">Comentario: ${esc(p.comentario)}</div>` : ''}
-    ${p.fotos_borradas ? '<div class="info">Las fotos se descargaron y se borraron del servidor. El registro se conserva.</div>'
+    ${p.comentario ? `<div class="peq">Comentario: ${esc(p.comentario)}</div>` : ''}</div>
+    <div class="p-fotos" id="pFotos">${p.fotos_borradas ? '<div class="info">Las fotos se descargaron y se borraron del servidor. El registro se conserva.</div>'
       : p.fotos.map((r, i) => urls[r] ? `<div class="foto-box"><canvas data-foto="${i}"></canvas>
           <div class="foto-giro">${p.fotos.length > 1 && tecnicoDe(p.obra_id) ? `<button data-mover="${i}" title="Cambiar la fecha de esta hoja">📅</button>` : ''}<button data-giro="${i}" data-d="-90" title="Girar a la izquierda">⟲</button><button data-giro="${i}" data-d="90" title="Girar a la derecha">⟳</button></div>
-          ${p.fotos.length > 1 ? `<div class="peq">Hoja ${i + 1} de ${p.fotos.length}</div>` : ''}</div>` : '<div class="peq">Foto no disponible</div>').join('')}
+          ${p.fotos.length > 1 ? `<div class="peq">Hoja ${i + 1} de ${p.fotos.length}</div>` : ''}</div>` : '<div class="peq">Foto no disponible</div>').join('')}</div>
+    <div class="p-acc">${p.fotos_borradas ? '' : '<div class="peq solo-pc" style="margin-bottom:6px">Pulsa en la foto para verla a pantalla completa y hacer zoom.<br><button class="btn sec" id="aAncho" style="margin-top:6px">↔ Ver fotos a todo lo ancho</button></div>'}
     <div class="fila" style="margin:10px 0">${acciones.join('')}</div>
-    <details><summary class="peq">Historial (${(hist || []).length})</summary>${(hist || []).map(h => `<div class="hist"><b>${esc(h.accion)}</b> · ${esc(usuTxt(h.user_id))} · ${esc(horaES(h.created_at))}${h.nota ? '<br>' + esc(h.nota) : ''}</div>`).join('')}</details>`;
+    <details><summary class="peq">Historial (${(hist || []).length})</summary>${(hist || []).map(h => `<div class="hist"><b>${esc(h.accion)}</b> · ${esc(usuTxt(h.user_id))} · ${esc(horaES(h.created_at))}${h.nota ? '<br>' + esc(h.nota) : ''}</div>`).join('')}</details></div></div>`;
   const caja = $('#modalCaja');
   const iNav = navParte ? navParte.findIndex(x => x.id === p.id) : -1;
+  caja.classList.add('grande');
   caja.innerHTML = `<div class="fila" style="justify-content:space-between;flex-wrap:nowrap"><h2 style="margin:0;font-size:17px;flex:1">Parte</h2>
     ${navParte ? `<div class="nav-parte" style="flex:0 0 auto"><button class="btn sec" id="navAnt" ${iNav <= 0 ? 'disabled' : ''}>◀</button><span class="peq">${iNav + 1}/${navParte.length}</span><button class="btn sec" id="navSig" ${iNav < 0 || iNav >= navParte.length - 1 ? 'disabled' : ''}>▶</button></div>` : ''}
     <button class="btn sec" id="aCerrar" style="flex:0 0 auto">Cerrar</button></div>` + html;
@@ -1001,7 +1049,7 @@ async function abrirParte(p0, lista) {
     const r = p.fotos[+cv.dataset.foto], img = new Image();
     img.onload = () => pintarFoto(cv, img, p.giros[r]);
     img.src = urls[r];
-    cv.onclick = () => window.open(urls[r], '_blank');
+    cv.onclick = () => abrirVisor(cv.__img, p.giros[r]);
     cv.__img = img;
   });
   caja.querySelectorAll('[data-mover]').forEach(bt => bt.onclick = ev => { ev.stopPropagation(); moverFoto(p, p.fotos[+bt.dataset.mover]); });
@@ -1015,6 +1063,10 @@ async function abrirParte(p0, lista) {
   });
   $('#modal').hidden = false; $('#modal').onclick = e => { if (e.target.id === 'modal') $('#modal').hidden = true; };
   $('#aCerrar').onclick = () => $('#modal').hidden = true;
+  if ($('#aAncho')) {
+    const pf = $('#pFotos'), pon = () => { pf.classList.toggle('ancho', !!S.fotoAncho); $('#aAncho').textContent = S.fotoAncho ? '↕ Ver la hoja entera' : '↔ Ver fotos a todo lo ancho'; };
+    pon(); $('#aAncho').onclick = () => { S.fotoAncho = !S.fotoAncho; pon(); };
+  }
   const tras = () => {
     const sig = navParte && iNav >= 0 ? navParte[iNav + 1] : null;
     pintar();
@@ -1134,7 +1186,7 @@ async function vistaCalendario() {
     }
     if (!del.length) return toast(nt ? 'No se ha trabajado' + (nt.motivo ? ': ' + nt.motivo : '') : 'No hay partes el ' + fechaES(dia));
     if (del.length === 1) return abrirParte(del[0]);
-    const caja = $('#modalCaja'); caja.innerHTML = `<h2 style="font-size:17px;margin:0 0 6px">${fechaES(el.dataset.dia)}</h2>` + del.map(filaParte).join('') +
+    const caja = $('#modalCaja'); caja.classList.remove('grande'); caja.innerHTML = `<h2 style="font-size:17px;margin:0 0 6px">${fechaES(el.dataset.dia)}</h2>` + del.map(filaParte).join('') +
       `<div class="fila">${tecnicoDe(+C.obra) ? '<button class="btn" id="cxFechas">📅 Cambiar fechas uno a uno</button>' : ''}<button class="btn sec" id="cx">Cerrar</button></div>`;
     $('#modal').hidden = false; $('#cx').onclick = () => $('#modal').hidden = true; enlazarPartes(caja, del);
     if ($('#cxFechas')) $('#cxFechas').onclick = () => { $('#modal').hidden = true; corregirFechas(del); };
