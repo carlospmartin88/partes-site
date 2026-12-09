@@ -149,7 +149,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 <script>
 'use strict';
 const SB_URL = 'https://yzqtcglsneuijxnoiwwk.supabase.co', SB_KEY = 'sb_publishable_DDUBL71zHrktZSqxHZ_b8Q_woDDpPDG';
-const VERSION = '1.11.0';
+const VERSION = '1.12.0';
 const PREF_USU = 'obra.', DOMINIO_USU = '@site.biz';
 const AB = window.AndroidBridge || null;
 const ROLES = ['Operario', 'Encargado', 'Técnico', 'Administración'];
@@ -746,6 +746,59 @@ function vistaLote() {
     vistaSubir(); procesarCola();
   };
 }
+// ---------- Cambiar fechas parte por parte (técnico de la obra) ----------
+let corr = null;
+async function corregirFechas(lista) {
+  lista = lista.filter(p => tecnicoDe(p.obra_id));
+  if (!lista.length) return toast('No hay partes que puedas cambiar');
+  $('#app').innerHTML = '<div class="card">Cargando fotos…</div>';
+  const rutas = lista.filter(p => !p.fotos_borradas).map(p => p.fotos[0]).filter(Boolean);
+  const urls = await urlsFotos(rutas);
+  corr = {lista: lista.map(p => ({...p, nueva: p.fecha})), urls, i: 0, volver: S.tab};
+  vistaCorregir();
+}
+function vistaCorregir() {
+  const K = corr, p = K.lista[K.i], n = K.lista.length, cambiados = K.lista.filter(x => x.nueva !== x.fecha).length;
+  const url = !p.fotos_borradas && p.fotos[0] ? K.urls[p.fotos[0]] : null;
+  $('#app').innerHTML = `<div class="card"><h2>📅 Cambiar fechas (${n} parte${n > 1 ? 's' : ''})</h2>
+    <div class="lote-mini">${K.lista.map((x, k) => `<span data-k="${k}" class="chip ${k === K.i ? 'e-validado' : x.nueva !== x.fecha ? 'e-sinfirma' : 'e-pendiente'}" style="cursor:pointer;flex:0 0 auto">${esc(fechaES(x.nueva).slice(0, 5))}</span>`).join('')}</div>
+    <div class="fila" style="flex-wrap:nowrap;align-items:center"><button class="btn sec" id="cAnt" style="flex:0 0 auto" ${K.i === 0 ? 'disabled' : ''}>◀</button>
+      <b style="text-align:center">Parte ${K.i + 1} de ${n}</b><button class="btn sec" id="cSig" style="flex:0 0 auto" ${K.i >= n - 1 ? 'disabled' : ''}>▶</button></div>
+    <div class="peq" style="margin:6px 0">${esc(obraTxt(obraDe(p.obra_id)))} · ${p.tipo === 'horas' ? 'Horas' : 'Trabajo'} · subido por ${esc(usuTxt(p.autor))}${p.fotos.length > 1 ? ' · ' + p.fotos.length + ' hojas (se ve la 1ª)' : ''}</div>
+    ${url ? '<canvas id="cFoto" class="lote-foto" style="width:100%"></canvas>' : '<div class="info">Sin foto en el servidor (ya archivada).</div>'}
+    <label>Fecha del parte <span class="peq">(ahora ${esc(fechaES(p.fecha))})</span></label>
+    <input type="date" id="cFecha" value="${p.nueva}" max="${hoyISO()}" style="font-size:18px">
+    <div class="fila" style="margin-top:14px"><button class="btn sec" id="cSalir">Salir sin guardar</button>
+      ${K.i < n - 1 ? '<button class="btn" id="cSigBig">Siguiente ▶</button>' : ''}
+      <button class="btn ok" id="cGuardar" ${cambiados ? '' : 'disabled'}>Guardar ${cambiados} cambio(s)</button></div></div>`;
+  if (url) { const img = new Image(); img.onload = () => pintarFoto($('#cFoto'), img, (p.giros || {})[p.fotos[0]]); img.src = url; }
+  const leer = () => { const v = $('#cFecha').value; if (v && v <= hoyISO()) p.nueva = v; };
+  const ir = k => { leer(); K.i = Math.max(0, Math.min(n - 1, k)); vistaCorregir(); };
+  $('#cAnt').onclick = () => ir(K.i - 1); $('#cSig').onclick = () => ir(K.i + 1);
+  if ($('#cSigBig')) $('#cSigBig').onclick = () => ir(K.i + 1);
+  $('#app').querySelectorAll('[data-k]').forEach(el => el.onclick = () => ir(+el.dataset.k));
+  $('#cFecha').onchange = () => { leer(); vistaCorregir(); };
+  const cv = $('#cFoto'); let x0 = null;
+  if (cv) { cv.ontouchstart = e => { x0 = e.touches[0].clientX; }; cv.ontouchend = e => { if (x0 === null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 60) ir(K.i + (dx < 0 ? 1 : -1)); }; }
+  $('#cSalir').onclick = async () => {
+    if (K.lista.some(x => x.nueva !== x.fecha) && !await confirmar('Salir', 'No se guardan los cambios de fecha.', 'Salir sin guardar', 'mal')) return;
+    corr = null; irA(K.volver || 'cal');
+  };
+  $('#cGuardar').onclick = async () => {
+    leer();
+    const cam = K.lista.filter(x => x.nueva !== x.fecha);
+    if (!cam.length) return;
+    if (!await confirmar('Guardar fechas', cam.map(x => `${esc(fechaES(x.fecha))} → <b>${esc(fechaES(x.nueva))}</b> · ${esc(usuTxt(x.autor))}`).join('<br>'), 'Guardar', 'ok')) return;
+    let ok = 0; const err = [];
+    for (const x of cam) {
+      try { await rpc('partes_cambiar_fecha', {p_id: x.id, p_fecha: x.nueva}); x.fecha = x.nueva; ok++; } catch (e) { err.push(fechaES(x.nueva) + ': ' + errTxt(e)); }
+    }
+    if (err.length) { await avisar('Algunas no se han cambiado', esc(err.join('<br>'))); vistaCorregir(); return; }
+    toast(ok + ' fecha(s) cambiada(s)'); corr = null;
+    if (K.volver === 'cal' && cam[0]) S.cal.mes = cam[0].nueva.slice(0, 7);
+    irA(K.volver || 'cal');
+  };
+}
 function empezarResubir(p) {
   nuevo = {tipo: p.tipo, fotos: [], obra: p.obra_id, fecha: p.fecha, comentario: '', resubir: p};
   $('#modal').hidden = true;
@@ -818,7 +871,10 @@ async function vistaPartes() {
   if (F.estado === 'yo') lista = lista.filter(puedeValidar);
   const L = $('#lista');
   if (!lista.length) { L.innerHTML = '<div class="card peq">No hay partes con estos filtros.</div>'; return; }
-  L.innerHTML = `<div class="peq" style="margin:4px 2px">${lista.length} parte(s)</div>` + lista.map(filaParte).join('');
+  const corregibles = lista.filter(p => tecnicoDe(p.obra_id));
+  L.innerHTML = `<div class="fila" style="margin:4px 2px;justify-content:space-between"><span class="peq">${lista.length} parte(s)</span>
+    ${corregibles.length > 1 ? `<button class="btn sec" id="bFechasLista" style="flex:0 0 auto;padding:6px 10px">📅 Cambiar fechas uno a uno (${corregibles.length})</button>` : ''}</div>` + lista.map(filaParte).join('');
+  if ($('#bFechasLista')) $('#bFechasLista').onclick = () => corregirFechas(corregibles);
   enlazarPartes(L, lista);
 }
 
@@ -997,8 +1053,10 @@ async function vistaCalendario() {
     }
     if (!del.length) return toast(nt ? 'No se ha trabajado' + (nt.motivo ? ': ' + nt.motivo : '') : 'No hay partes el ' + fechaES(dia));
     if (del.length === 1) return abrirParte(del[0]);
-    const caja = $('#modalCaja'); caja.innerHTML = `<h2 style="font-size:17px;margin:0 0 6px">${fechaES(el.dataset.dia)}</h2>` + del.map(filaParte).join('') + '<button class="btn sec" id="cx">Cerrar</button>';
+    const caja = $('#modalCaja'); caja.innerHTML = `<h2 style="font-size:17px;margin:0 0 6px">${fechaES(el.dataset.dia)}</h2>` + del.map(filaParte).join('') +
+      `<div class="fila">${tecnicoDe(+C.obra) ? '<button class="btn" id="cxFechas">📅 Cambiar fechas uno a uno</button>' : ''}<button class="btn sec" id="cx">Cerrar</button></div>`;
     $('#modal').hidden = false; $('#cx').onclick = () => $('#modal').hidden = true; enlazarPartes(caja, del);
+    if ($('#cxFechas')) $('#cxFechas').onclick = () => { $('#modal').hidden = true; corregirFechas(del); };
   });
   if (esStaff()) {
     $('#bZip').onclick = () => descargarZip(lista);
