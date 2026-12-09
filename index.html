@@ -149,7 +149,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 <script>
 'use strict';
 const SB_URL = 'https://yzqtcglsneuijxnoiwwk.supabase.co', SB_KEY = 'sb_publishable_DDUBL71zHrktZSqxHZ_b8Q_woDDpPDG';
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const PREF_USU = 'obra.', DOMINIO_USU = '@site.biz';
 const AB = window.AndroidBridge || null;
 const ROLES = ['Operario', 'Encargado', 'Técnico', 'Administración'];
@@ -311,6 +311,7 @@ function llevaObra(id) {
   if (!['Encargado', 'Técnico'].includes(rol())) return false;
   const o = obraDe(id); return !!o && ((o.encargados || []).includes(S.yo.id) || (o.tecnicos || []).includes(S.yo.id));
 }
+const asignadoA = id => { const o = obraDe(id); return !!o && ((o.encargados || []).includes(S.yo.id) || (o.tecnicos || []).includes(S.yo.id)); };
 const tecnicoDe = id => esAdmin() || (rol() === 'Técnico' && llevaObra(id));
 function obrasVer() {
   if (esAdmin() || rol() === 'Administración' || !esStaff()) return S.obras;
@@ -394,7 +395,10 @@ async function procesarCola() {
           it.rutas.push(ruta); await colaGuardar(it);
         }
         if (it.resubir) await rpc('partes_resubir', {p_id: it.resubir, p_fotos: it.rutas, p_comentario: it.comentario || null, p_sin_firma: !!it.sin_firma});
-        else await rpc('partes_subir', {p_tipo: it.tipo, p_obra: it.obra_id, p_fecha: it.fecha, p_fotos: it.rutas, p_comentario: it.comentario || null, p_sin_firma: !!it.sin_firma});
+        else {
+          if (!it.subido) { it.subido = await rpc('partes_subir', {p_tipo: it.tipo, p_obra: it.obra_id, p_fecha: it.fecha, p_fotos: it.rutas, p_comentario: it.comentario || null, p_sin_firma: !!it.sin_firma}); await colaGuardar(it); }
+          if (it.validar) await rpc('partes_validar', {p_id: it.subido, p_partida: null});
+        }
         await colaBorrar(it.id); hubo = true;
         toast('Parte enviado ✔');
       } catch (e) {
@@ -587,11 +591,14 @@ async function vistaSubir() {
       ${pendientes.length ? `<div class="card" style="border:2px solid var(--mal)"><h2>⚠️ Tienes que volver a subir ${pendientes.length} parte(s)</h2>${pendientes.map(filaParte).join('')}</div>` : ''}
       <div class="card"><h2>¿Qué parte vas a subir?</h2>
       <button class="btn grande" id="bTrab">🛠️ Parte de trabajo</button>
-      <button class="btn grande sec" id="bLote">📚 Varios partes de trabajo desde la galería</button>
+      <button class="btn grande sec" id="bLote">📚 Varios partes de trabajo ${AB ? 'desde la galería' : 'de una vez (fotos)'}</button>
+      ${!AB && !/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) ? '<button class="btn grande sec" id="bCarpeta">📁 Subir una carpeta de partes ya clasificados</button><div class="peq" style="margin:-4px 0 10px">La fecha se coge del nombre de cada archivo (15-06-2026.jpg; si hay dos el mismo día, 15-06-2026 2.jpg va como 2ª hoja). Puedes elegir la carpeta del mes o la de todo el año.</div>' : ''}
       <button class="btn grande ok" id="bHoras">⏱️ Parte de horas</button></div>
-      <input type="file" id="iLote" accept="image/*" multiple hidden>`;
+      <input type="file" id="iLote" accept="image/*" multiple hidden>
+      <input type="file" id="iCarpeta" webkitdirectory directory multiple hidden>`;
     $('#bLote').onclick = () => $('#iLote').click();
     $('#iLote').onchange = e => empezarLote([...e.target.files]);
+    if ($('#bCarpeta')) { $('#bCarpeta').onclick = () => $('#iCarpeta').click(); $('#iCarpeta').onchange = e => empezarLote([...e.target.files]); }
     $('#bTrab').onclick = () => { nuevo = {tipo: 'trabajo', fotos: [], obra: store.get('ultima_obra') || '', fecha: hoyISO(), comentario: '', resubir: null}; vistaSubir(); };
     $('#bHoras').onclick = () => { nuevo = {tipo: 'horas', fotos: [], obra: store.get('ultima_obra') || '', fecha: hoyISO(), comentario: '', resubir: null}; vistaSubir(); };
     enlazarPartes(app, pendientes);
@@ -666,20 +673,40 @@ async function vistaSubir() {
 // ---------- Varios partes de trabajo de una vez: una foto = un parte, cada uno con su fecha ----------
 let lote = null;
 const isoDe = ms => { const d = new Date(ms); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+// Fecha en el nombre del archivo: 15-06-2026.jpeg, 15-06-2026 2.jpg, 15_06_2026, 15.06.2026 o 2026-06-15
+function fechaDeNombre(nombre) {
+  const n = String(nombre || '');
+  let m = n.match(/(^|[^0-9])(\d{1,2})[-_. ](\d{1,2})[-_. ](\d{4})(?![0-9])/), d, mes, a;
+  if (m) { d = +m[2]; mes = +m[3]; a = +m[4]; }
+  else { m = n.match(/(^|[^0-9])(\d{4})-(\d{1,2})-(\d{1,2})(?![0-9])/); if (!m) return null; a = +m[2]; mes = +m[3]; d = +m[4]; }
+  const f = new Date(a, mes - 1, d);
+  if (f.getFullYear() !== a || f.getMonth() !== mes - 1 || f.getDate() !== d) return null;
+  return a + '-' + pad(mes) + '-' + pad(d);
+}
 async function empezarLote(files) {
-  if (!files.length) return;
-  $('#app').innerHTML = '<div class="card">Preparando ' + files.length + ' foto(s)…</div>';
+  const total = files.length;
+  files = files.filter(f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|heic)$/i.test(f.name));
+  const fuera = total - files.length;
+  if (!files.length) { if (fuera) avisar('Sin fotos', 'No hay fotos (JPG/PNG) en lo elegido.'); return; }
+  // ordenar por fecha del nombre y luego por nombre (15-06-2026, 15-06-2026 2, 16-06-2026…)
+  const conF = files.map(f => ({f, fn: fechaDeNombre(f.name)}));
+  conF.sort((x, y) => (x.fn || '9999').localeCompare(y.fn || '9999') || x.f.name.localeCompare(y.f.name, 'es', {numeric: true}));
   const items = [];
-  for (const f of files) {
+  for (let k = 0; k < conF.length; k++) {
+    const {f, fn} = conF[k];
+    $('#app').innerHTML = `<div class="card">Preparando foto ${k + 1} de ${conF.length}…</div>`;
     try {
       const b = await comprimir(f);
       const sug = f.lastModified ? isoDe(f.lastModified) : hoyISO();
-      items.push({blob: b, url: URL.createObjectURL(b), fecha: sug > hoyISO() ? hoyISO() : sug, sugerida: true, sinFirma: false, hoja: false});
-    } catch (e) { toast(errTxt(e)); }
+      const prev = items[items.length - 1];
+      items.push({blob: b, url: URL.createObjectURL(b), nombre: f.name, fecha: fn || (sug > hoyISO() ? hoyISO() : sug), sugerida: !fn, deNombre: !!fn, sinFirma: false,
+        hoja: !!(fn && prev && prev.deNombre && prev.fecha === fn)});   // mismo día en el nombre → otra hoja del mismo parte
+    } catch (e) { toast(f.name + ': ' + errTxt(e)); }
   }
   if (!items.length) return vistaSubir();
-  lote = {obra: store.get('ultima_obra') || '', items, i: 0};
+  lote = {obra: store.get('ultima_obra') || '', items, i: 0, validados: false};
   vistaLote();
+  if (fuera) toast(fuera + ' archivo(s) que no son fotos se han dejado fuera', 4000);
 }
 function vistaLote() {
   const L = lote, it = L.items[L.i], n = L.items.length, app = $('#app');
@@ -690,21 +717,25 @@ function vistaLote() {
     <div class="lote-mini">${L.items.map((x, k) => `<img src="${x.url}" data-k="${k}" class="${k === L.i ? 'act' : ''} ${malFecha(x) ? 'mal' : ''}" title="${x.hoja ? 'otra hoja' : fechaES(x.fecha)}">`).join('')}</div>
     <div class="fila" style="flex-wrap:nowrap;align-items:center"><button class="btn sec" id="lAnt" style="flex:0 0 auto" ${L.i === 0 ? 'disabled' : ''}>◀</button>
       <b style="text-align:center">Foto ${L.i + 1} de ${n}</b><button class="btn sec" id="lSig" style="flex:0 0 auto" ${L.i >= n - 1 ? 'disabled' : ''}>▶</button></div>
+    ${it.nombre ? `<div class="peq" style="margin-top:4px">${esc(it.nombre)}</div>` : ''}
     <div class="foto-box" style="margin-top:8px"><img class="lote-foto" src="${it.url}" id="lImg">
       <div class="foto-giro"><button id="lGiro" title="Girar">⟳</button><button id="lQuitar" title="Quitar esta foto">×</button></div></div>
     ${L.i > 0 ? `<label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:15px"><input type="checkbox" id="lHoja" style="width:auto" ${it.hoja ? 'checked' : ''}> Es otra hoja del parte anterior</label>` : ''}
     ${it.hoja ? '<div class="info">Se enviará junto con la foto anterior, en el mismo parte.</div>' : `
-    <label>Día de este parte ${it.sugerida ? '<span class="peq">(sugerido por la fecha de la foto: compruébalo)</span>' : ''}</label>
+    <label>Día de este parte ${it.deNombre ? '<span class="peq">(sacado del nombre del archivo)</span>' : it.sugerida ? '<span class="peq">(sugerido por la fecha de la foto: compruébalo)</span>' : ''}</label>
     <input type="date" id="lFecha" value="${it.fecha}" max="${hoyISO()}" style="font-size:18px">
     <label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:15px;margin-top:8px"><input type="checkbox" id="lSinFirma" style="width:auto" ${it.sinFirma ? 'checked' : ''}> No lleva la firma del cliente (se enviará como NO FIRMADO)</label>`}
+    ${L.obra && tecnicoDe(+L.obra) ? `<label style="display:flex;gap:8px;align-items:center;color:var(--txt);font-size:15px;margin-top:10px"><input type="checkbox" id="lValid" style="width:auto" ${L.validados ? 'checked' : ''}> Ya están revisados: subirlos como <b>validados</b></label>` : ''}
     <div class="fila" style="margin-top:14px"><button class="btn sec" id="lCancelar">Cancelar</button>
       ${L.i < n - 1 ? '<button class="btn" id="lSigBig">Siguiente foto ▶</button>' : ''}<button class="btn ok" id="lEnviar">Enviar ${n} foto(s)</button></div></div>`;
   const guardar = () => {
     L.obra = $('#lObra').value;
+    if ($('#lValid')) L.validados = $('#lValid').checked;
     if ($('#lFecha')) { if ($('#lFecha').value !== it.fecha) it.sugerida = false; it.fecha = $('#lFecha').value; }
     if ($('#lSinFirma')) it.sinFirma = $('#lSinFirma').checked;
   };
   const ir = k => { guardar(); L.i = Math.max(0, Math.min(n - 1, k)); vistaLote(); };
+  $('#lObra').onchange = () => { guardar(); vistaLote(); };
   $('#lAnt').onclick = () => ir(L.i - 1); $('#lSig').onclick = () => ir(L.i + 1);
   if ($('#lSigBig')) $('#lSigBig').onclick = () => ir(L.i + 1);
   app.querySelectorAll('.lote-mini img').forEach(im => im.onclick = () => ir(+im.dataset.k));
@@ -734,10 +765,11 @@ function vistaLote() {
       const {data} = await sb.from('partes').select('fecha').eq('obra_id', +L.obra).eq('tipo', 'trabajo').in('fecha', [...new Set(partes.map(p => p.fecha))]);
       if (data && data.length) aviso = `<div class="error">Ya hay partes de esta obra estos días: ${[...new Set(data.map(d => fechaES(d.fecha)))].join(', ')}</div>`;
     } catch (e) {}
-    if (!await confirmar(`Enviar ${partes.length} parte(s)`, `<b>${esc(obraTxt(obraDe(+L.obra)))}</b><br>${resumen}${aviso}${sinFir ? `<div class="aviso-firma">${sinFir} parte(s) irán como NO FIRMADOS y habrá que subirlos de nuevo con la firma.</div>` : ''}`, 'Enviar', 'ok')) return;
+    const valid = L.validados && tecnicoDe(+L.obra);
+    if (!await confirmar(`Enviar ${partes.length} parte(s)`, `<b>${esc(obraTxt(obraDe(+L.obra)))}</b>${valid ? ' · <b>se suben validados</b>' : ''}<br>${resumen}${aviso}${sinFir ? `<div class="aviso-firma">${sinFir} parte(s) irán como NO FIRMADOS y habrá que subirlos de nuevo con la firma.</div>` : ''}`, 'Enviar', 'ok')) return;
     try {
       for (const p of partes) {
-        await colaGuardar({id: uuid(), uid: S.yo.id, tipo: 'trabajo', obra_id: +L.obra, fecha: p.fecha, comentario: '', resubir: null, sin_firma: p.sinFirma, fotos: p.fotos, creado: Date.now()});
+        await colaGuardar({id: uuid(), uid: S.yo.id, tipo: 'trabajo', obra_id: +L.obra, fecha: p.fecha, comentario: '', resubir: null, sin_firma: p.sinFirma, validar: valid, fotos: p.fotos, creado: Date.now()});
       }
     } catch (e) { return avisar('Error', 'No se han podido guardar los partes en el móvil: ' + esc(errTxt(e))); }
     store.set('ultima_obra', String(L.obra));
@@ -910,9 +942,11 @@ async function vistaPartes() {
   if (F.estado === 'validado' || F.estado === 'rechazado') q = q.eq('estado', F.estado);
   if (F.estado === 'sinfirma') q = q.eq('sin_firma', true);
   const {data, error} = await q.order('fecha', {ascending: false}).order('id', {ascending: false}).limit(500);
+  if (S.tab !== 'partes' || !document.getElementById('lista')) return;   // se cambió de pestaña mientras cargaba
   if (error) throw error;
   let lista = data || [];
-  if (F.estado === 'yo') lista = lista.filter(puedeValidar);
+  // "Pendientes de mí": solo de las obras en las que estoy asignado (también para el administrador)
+  if (F.estado === 'yo') lista = lista.filter(p => puedeValidar(p) && asignadoA(p.obra_id));
   const L = $('#lista');
   if (!lista.length) { L.innerHTML = '<div class="card peq">No hay partes con estos filtros.</div>'; return; }
   const corregibles = lista.filter(p => tecnicoDe(p.obra_id));
@@ -1063,6 +1097,7 @@ async function vistaCalendario() {
   const lista = data || [];
   let sinTrab = {};
   try { const r = await sb.from('partes_sin_trabajo').select('*').eq('obra_id', +C.obra).gte('fecha', a).lte('fecha', b); (r.data || []).forEach(x => sinTrab[x.fecha] = x); } catch (e) {}
+  if (S.tab !== 'cal' || !document.getElementById('calGrid')) return;
   const [y, m] = C.mes.split('-').map(Number), ndias = new Date(y, m, 0).getDate();
   const primero = (new Date(y, m - 1, 1).getDay() + 6) % 7; const hoy = hoyISO();
   // "Falta" solo desde que la obra empezó a usar la app (alta de la obra o primer parte) y si sigue abierta
@@ -1225,6 +1260,7 @@ async function registrarDispositivo() {
 async function vistaAvisos() {
   const app = $('#app');
   try { S.avisos = (await rpc('partes_mis_avisos', {p_desde: 0})) || []; } catch (e) {}
+  if (S.tab !== 'avisos') return;
   const visto = +(store.get('av_visto') || 0);
   const bat = AB && AB.bateriaLibre && !AB.bateriaLibre();
   app.innerHTML = `${bat ? '<div class="info">Para que te lleguen los avisos con la app cerrada, quita el ahorro de batería. <button class="btn nar" id="bBat" style="padding:4px 10px">Quitar ahorro de batería</button></div>' : ''}
@@ -1243,6 +1279,7 @@ const ROL_DESDE_PEDIDOS = {tecnico: 'Técnico', encargado_general: 'Encargado', 
 async function vistaAdmin() {
   try { await rpc('partes_sincronizar', {p_id: null}); } catch (e) {}
   await cargarBase();
+  if (S.tab !== 'admin') return;
   let pet = [];
   try { const {data} = await sb.from('partes_cambios_clave').select('*').eq('atendido', false).order('id', {ascending: false}); pet = data || []; } catch (e) {}
   const pend = S.usuarios.filter(u => !u.activo && !u.is_admin && !u.baja);
